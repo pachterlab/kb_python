@@ -1,3 +1,4 @@
+import gzip
 import os
 import tarfile
 import uuid
@@ -240,6 +241,108 @@ class TestRef(TestMixin, TestCase):
             decompress_gzip.assert_called_once_with(
                 'textfile.txt.gz', os.path.join(temp_dir, 'textfile.txt')
             )
+
+    def write_commented_fasta(self, comments, newline='\n', gzipped=False):
+        with open(self.sorted_fasta_path, 'r') as f:
+            fasta = f.read()
+        path = os.path.join(self.temp_dir, '{}.fa'.format(uuid.uuid4()))
+        if gzipped:
+            path += '.gz'
+        with (gzip.open(path, 'wt', newline=newline)
+              if gzipped else open(path, 'w', newline=newline)) as f:
+            f.write(comments + fasta)
+        return path
+
+    def test_remove_fasta_comments_no_comments(self):
+        with mock.patch('kb_python.ref.get_temporary_filename'
+                        ) as get_temporary_filename:
+            self.assertEqual(
+                self.sorted_fasta_path,
+                ref.remove_fasta_comments(
+                    self.sorted_fasta_path, temp_dir=self.temp_dir
+                )
+            )
+            get_temporary_filename.assert_not_called()
+
+    def test_remove_fasta_comments(self):
+        comments = ';~genome: test\n;~taxon:\n\n;~  name: test organism\n'
+        for newline in ['\n', '\r\n']:
+            for gzipped in [False, True]:
+                fasta_path = self.write_commented_fasta(
+                    comments, newline=newline, gzipped=gzipped
+                )
+                out_path = ref.remove_fasta_comments(
+                    fasta_path, temp_dir=self.temp_dir
+                )
+                self.assertNotEqual(fasta_path, out_path)
+                with open(out_path, 'r') as f, open(self.sorted_fasta_path,
+                                                    'r') as fa:
+                    self.assertEqual(fa.read(), f.read())
+
+    def test_remove_fasta_comments_only_before_first_entry(self):
+        with open(self.sorted_fasta_path, 'r') as f:
+            fasta = f.read()
+        fasta_path = os.path.join(self.temp_dir, 'test.fa')
+        with open(fasta_path, 'w') as f:
+            f.write(fasta.replace('>2', ';comment\n>2'))
+        self.assertEqual(
+            fasta_path,
+            ref.remove_fasta_comments(fasta_path, temp_dir=self.temp_dir)
+        )
+        with open(fasta_path, 'w') as f:
+            f.write(';comment\n' + fasta.replace('>2', ';comment\n>2'))
+        out_path = ref.remove_fasta_comments(fasta_path, temp_dir=self.temp_dir)
+        with open(out_path, 'r') as f:
+            self.assertEqual(fasta.replace('>2', ';comment\n>2'), f.read())
+
+    def test_ref_fasta_comments(self):
+        fasta_path = self.write_commented_fasta(';~genome: test\n')
+        for path, name in [(self.sorted_fasta_path, 'plain'),
+                           (fasta_path, 'commented')]:
+            ref.ref(
+                path,
+                self.sorted_gtf_path,
+                os.path.join(self.temp_dir, f'{name}_cdna.fa'),
+                'None',
+                os.path.join(self.temp_dir, f'{name}_t2g.txt'),
+                temp_dir=self.temp_dir
+            )
+        for suffix in ['cdna.fa', 't2g.txt']:
+            with open(os.path.join(self.temp_dir, f'plain_{suffix}'),
+                      'r') as f, open(os.path.join(self.temp_dir,
+                                                   f'commented_{suffix}'),
+                                      'r') as fc:
+                self.assertEqual(f.read(), fc.read())
+
+    def test_ref_nac_fasta_comments(self):
+        fasta_path = self.write_commented_fasta(';~genome: test\n')
+        suffixes = [
+            'cdna.fa', 'nascent.fa', 't2g.txt', 'cdna_t2c.txt',
+            'nascent_t2c.txt'
+        ]
+        for path, name in [(self.sorted_fasta_path, 'plain'),
+                           (fasta_path, 'commented')]:
+            paths = [
+                os.path.join(self.temp_dir, f'{name}_{suffix}')
+                for suffix in suffixes
+            ]
+            ref.ref_nac(
+                path,
+                self.sorted_gtf_path,
+                paths[0],
+                paths[1],
+                'None',
+                paths[2],
+                paths[3],
+                paths[4],
+                temp_dir=self.temp_dir
+            )
+        for suffix in suffixes:
+            with open(os.path.join(self.temp_dir, f'plain_{suffix}'),
+                      'r') as f, open(os.path.join(self.temp_dir,
+                                                   f'commented_{suffix}'),
+                                      'r') as fc:
+                self.assertEqual(f.read(), fc.read())
 
     def test_get_gtf_attribute_include_func(self):
         func = ref.get_gtf_attribute_include_func([{
