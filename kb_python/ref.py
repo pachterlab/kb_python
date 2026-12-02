@@ -1,5 +1,6 @@
 import glob
 import os
+import shutil
 import tarfile
 from collections import defaultdict
 from typing import Callable, Dict, List, Optional, Tuple, Union
@@ -506,6 +507,46 @@ def decompress_file(path: str, temp_dir: str = 'tmp') -> str:
         return path
 
 
+def remove_fasta_comments(fasta_path: str, temp_dir: str = 'tmp') -> str:
+    """Remove comment lines (starting with `;`) from the start of a FASTA file.
+
+    Some FASTA files start with comment lines before the first record, for
+    instance metadata written by FAIR-bioHeaders. The FASTA parser does not
+    skip these lines, so the file is copied to the temporary directory without
+    them. Only lines before the first record are removed.
+
+    Args:
+        fasta_path: Path to the (possibly gzipped) FASTA file
+        temp_dir: Path to temporary directory, defaults to `tmp`
+
+    Returns:
+        Unaltered `fasta_path` if the file does not start with comment lines,
+            otherwise path to the copy without them
+    """
+    if ngs.utils.is_remote(fasta_path):
+        return fasta_path
+    with open_as_text(fasta_path, 'r') as f:
+        for line in f:
+            if line.startswith(';'):
+                break
+            if line.strip():
+                return fasta_path
+        else:
+            return fasta_path
+
+    out_path = get_temporary_filename(temp_dir)
+    logger.info(
+        f'Writing {fasta_path} without its leading comment lines to {out_path}'
+    )
+    with open_as_text(fasta_path, 'r') as f_in, open(out_path, 'w') as f_out:
+        for line in f_in:
+            if line.strip() and not line.startswith(';'):
+                f_out.write(line)
+                break
+        shutil.copyfileobj(f_in, f_out)
+    return out_path
+
+
 def get_gtf_attribute_include_func(
     include: List[Dict[str, str]]
 ) -> Callable[[ngs.gtf.GtfEntry], bool]:
@@ -642,6 +683,7 @@ def ref(
     elif (not ngs.utils.all_exists(cdna_path, t2g_path)) or overwrite:
         for fasta_path, gtf_path in zip(fasta_paths, gtf_paths):
             logger.info(f'Preparing {fasta_path}, {gtf_path}')
+            fasta_path = remove_fasta_comments(fasta_path, temp_dir=temp_dir)
             # Parse GTF for gene and transcripts
             gene_infos, transcript_infos = ngs.gtf.genes_and_transcripts_from_gtf(
                 gtf_path, use_version=True, filter_func=filter_func
@@ -923,6 +965,7 @@ def ref_nac(
                                  cdna_t2c_path, intron_t2c_path)) or overwrite:
         for fasta_path, gtf_path in zip(fasta_paths, gtf_paths):
             logger.info(f'Preparing {fasta_path}, {gtf_path}')
+            fasta_path = remove_fasta_comments(fasta_path, temp_dir=temp_dir)
             # Parse GTF for gene and transcripts
             gene_infos, transcript_infos = ngs.gtf.genes_and_transcripts_from_gtf(
                 gtf_path, use_version=True, filter_func=filter_func
@@ -1195,6 +1238,7 @@ def ref_lamanno(
                                  cdna_t2c_path, intron_t2c_path)) or overwrite:
         for fasta_path, gtf_path in zip(fasta_paths, gtf_paths):
             logger.info(f'Preparing {fasta_path}, {gtf_path}')
+            fasta_path = remove_fasta_comments(fasta_path, temp_dir=temp_dir)
             # Parse GTF for gene and transcripts
             gene_infos, transcript_infos = ngs.gtf.genes_and_transcripts_from_gtf(
                 gtf_path, use_version=True, filter_func=filter_func
